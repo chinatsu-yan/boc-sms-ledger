@@ -120,7 +120,7 @@ internal fun MainActivity.renderHomeScreen(debit: List<StoredSms>, due: Pair<Str
         }
     )
     dashboard.addView(
-        link(if (demo) "● 合成演示 · 本地账本" else "● " + scanButton.text.toString()) {
+        link(if (demo) "● 合成演示 · 本地账本" else "● " + scanStatusLabel()) {
             navigate("settings")
         }.apply { gravity = Gravity.CENTER }
     )
@@ -440,9 +440,7 @@ internal fun MainActivity.renderMatchScreen() {
             Accounting.validateLink(rows.map(StoredSms::entry), links, current.id, r.id) == null &&
             (otherAmounts || r.effective!!.money.amount.compareTo(current.effective!!.money.amount) == 0)
     }.sortedWith(
-        compareBy<StoredSms> {
-            it.effective!!.date?.let { d -> d.year?.let { LocalDate.of(it, d.month, d.day) } } ?: LocalDate.MAX
-        }.thenBy { it.id }
+        compareBy<StoredSms> { SmsDate.fullDate(it.effective) ?: LocalDate.MAX }.thenBy { it.id }
     )
 
     if (matchChoice !in candidates.map { it.id }) matchChoice = candidates.firstOrNull()?.id
@@ -464,7 +462,7 @@ internal fun MainActivity.renderMatchScreen() {
             button("确认关联") {
                 val id = matchChoice ?: return@button
                 safe { db.link(current.id, id) }
-                onBackPressed()
+                handleBack()
             }.apply {
                 setTextColor(Color.WHITE)
                 background = rounded(LedgerColors.teal, 13)
@@ -541,7 +539,7 @@ internal fun MainActivity.renderSettingsScreen() {
 
     heading("短信与本地账本")
     dashboard.addView(
-        button(scanButton.text.toString()) {
+        button(scanStatusLabel()) {
             if (!demo) {
                 if (!SmsImport.hasRead(this)) {
                     requestSms()

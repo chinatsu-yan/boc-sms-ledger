@@ -13,6 +13,10 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
+private val EDIT_MONTH_DAY_REGEX = Regex("[0-9]{2}-[0-9]{2}")
+private val EDIT_FULL_DATE_REGEX = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+private val EDIT_TAIL_REGEX = Regex("[0-9]{4}")
+
 internal fun MainActivity.info(title: String, message: String) {
     LedgerSheet.Builder(this)
         .setTitle(title)
@@ -652,13 +656,13 @@ internal fun MainActivity.showEditDialog(row: StoredSms) {
                 val d = date.text.toString().trim().let { s ->
                     when {
                         s.isEmpty() -> null
-                        s.matches(Regex("[0-9]{2}-[0-9]{2}")) -> BodyDate(null, s.substring(0, 2).toInt(), s.substring(3).toInt())
-                        s.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) -> LocalDate.parse(s).let { BodyDate(it.year, it.monthValue, it.dayOfMonth) }
+                        EDIT_MONTH_DAY_REGEX.matches(s) -> BodyDate(null, s.substring(0, 2).toInt(), s.substring(3).toInt())
+                        EDIT_FULL_DATE_REGEX.matches(s) -> LocalDate.parse(s).let { BodyDate(it.year, it.monthValue, it.dayOfMonth) }
                         else -> throw IllegalArgumentException("日期格式无效")
                     }
                 }
                 val fx = k == Kind.CREDIT_FX_REPAYMENT
-                if (fx) require(sourceTail.text.toString().matches(Regex("[0-9]{4}"))) { "来源尾号需为4位" }
+                if (fx) require(EDIT_TAIL_REGEX.matches(sourceTail.text.toString())) { "来源尾号需为4位" }
                 val outgoing = if (fx) {
                     BocParser.money(sourceCurrency.text.toString().trim().uppercase(), sourceAmount.text.toString().trim())
                 } else {

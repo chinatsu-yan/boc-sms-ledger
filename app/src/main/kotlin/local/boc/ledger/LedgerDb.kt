@@ -18,7 +18,7 @@ data class StoredSms(
     val needsReview get() = !excluded && parsed.status!=ParseStatus.IGNORED && (!verified || effective==null || !effective.currenciesRecognized || category==Category.PENDING || effective.kind in listOf(Kind.CREDIT_REVERSAL,Kind.CREDIT_REFUND))
 }
 
-class LedgerDb(context: Context, name: String = "ledger.db"): SQLiteOpenHelper(context,name,null,4), java.io.Closeable {
+class LedgerDb(context: Context, name: String = "ledger.db"): SQLiteOpenHelper(context,name,null,DB_VERSION), java.io.Closeable {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE sms(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, body TEXT NOT NULL, received INTEGER NOT NULL, sim TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, event TEXT, parser_version INTEGER NOT NULL, manual_event TEXT, category TEXT, excluded INTEGER NOT NULL DEFAULT 0, verified INTEGER NOT NULL, manual INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("CREATE TABLE links(adjustment INTEGER PRIMARY KEY REFERENCES sms(id), purchase INTEGER NOT NULL REFERENCES sms(id))")
@@ -66,10 +66,11 @@ class LedgerDb(context: Context, name: String = "ledger.db"): SQLiteOpenHelper(c
         val income=selected.all {it.effective!!.kind==Kind.DEBIT_TRANSFER_IN}
         require(income || selected.none {it.effective!!.kind==Kind.DEBIT_TRANSFER_IN}) {"收入和支出请分别批量分类"}
         require(name in categories(income)+if(income) listOf("待分类","转账") else listOf("待分类","转账","还款"))
+        val existingLabels=labels()
         selected.forEach {row->
             val e=row.effective!!;require(e.kind in listOf(Kind.DEBIT_TRANSFER_IN,Kind.DEBIT_PAYMENT,Kind.DEBIT_TRANSFER_OUT,Kind.CREDIT_PURCHASE)) {"此记录请通过字段修正处理用途"}
             require(e.accountKind!=AccountKind.CREDIT || name !in listOf("转账","还款")) {"信用卡消费不可标为转账或还款"}
-            val old=labels()[row.id] ?: "待分类"
+            val old=existingLabels[row.id] ?: "待分类"
             writableDatabase.execSQL("INSERT OR REPLACE INTO expense_labels VALUES(?,?,1)",arrayOf<Any>(row.id,name))
             val cat=when(name){"转账"->Category.TRANSFER;"还款"->Category.REPAYMENT;"待分类"->e.defaultCategory;else->if(income) Category.INCOME else Category.SPENDING}
             writableDatabase.update("sms",ContentValues().apply {put("category",cat.name)},"id=?",arrayOf(row.id.toString()))
@@ -99,17 +100,32 @@ class LedgerDb(context: Context, name: String = "ledger.db"): SQLiteOpenHelper(c
         },SQLiteDatabase.CONFLICT_IGNORE)!=-1L
     }
     fun all(): List<StoredSms> = readableDatabase.query("sms",null,null,null,null,null,"received DESC, id DESC").use { c ->
+        val idIdx=c.getColumnIndexOrThrow("id")
+        val sourceIdx=c.getColumnIndexOrThrow("source")
+        val senderIdx=c.getColumnIndexOrThrow("sender")
+        val bodyIdx=c.getColumnIndexOrThrow("body")
+        val receivedIdx=c.getColumnIndexOrThrow("received")
+        val simIdx=c.getColumnIndexOrThrow("sim")
+        val statusIdx=c.getColumnIndexOrThrow("status")
+        val reasonIdx=c.getColumnIndexOrThrow("reason")
+        val eventIdx=c.getColumnIndexOrThrow("event")
+        val manualEventIdx=c.getColumnIndexOrThrow("manual_event")
+        val categoryIdx=c.getColumnIndexOrThrow("category")
+        val excludedIdx=c.getColumnIndexOrThrow("excluded")
+        val verifiedIdx=c.getColumnIndexOrThrow("verified")
+        val manualIdx=c.getColumnIndexOrThrow("manual")
+        val parserVersionIdx=c.getColumnIndexOrThrow("parser_version")
         buildList {
-            fun s(name:String)=c.getString(c.getColumnIndexOrThrow(name))
-            fun n(name:String)=c.getLong(c.getColumnIndexOrThrow(name))
-            fun optional(name:String)=if(c.isNull(c.getColumnIndexOrThrow(name))) null else s(name)
+            fun optional(index:Int)=if(c.isNull(index)) null else c.getString(index)
             while(c.moveToNext()) {
-                val parsed=ParseResult(ParseStatus.valueOf(s("status")),optional("event")?.let(EventJson::decode),s("reason"))
-                val manualEvent=optional("manual_event")?.let(EventJson::decode)
-                val inferred=if(manualEvent==null) SmsDate.resolve(parsed.event?.date,n("received")) else manualEvent.date
+                val parsed=ParseResult(ParseStatus.valueOf(c.getString(statusIdx)),optional(eventIdx)?.let(EventJson::decode),c.getString(reasonIdx))
+                val manualEvent=optional(manualEventIdx)?.let(EventJson::decode)
+                val received=c.getLong(receivedIdx)
+                val inferred=if(manualEvent==null) SmsDate.resolve(parsed.event?.date,received) else manualEvent.date
                 val event=manualEvent ?: parsed.event?.copy(date=inferred)
                 val dateInferred=manualEvent==null && parsed.event?.date?.year==null && inferred?.year!=null
-                add(StoredSms(n("id"),s("source"),s("sender"),s("body"),n("received"),s("sim"),parsed,event,optional("category")?.let(Category::valueOf) ?: event?.defaultCategory ?: Category.PENDING,n("excluded")==1L,n("verified")==1L,n("manual")==1L,n("parser_version").toInt(),dateInferred))
+                val category=optional(categoryIdx)?.let(Category::valueOf) ?: event?.defaultCategory ?: Category.PENDING
+                add(StoredSms(c.getLong(idIdx),c.getString(sourceIdx),c.getString(senderIdx),c.getString(bodyIdx),received,c.getString(simIdx),parsed,event,category,c.getLong(excludedIdx)==1L,c.getLong(verifiedIdx)==1L,c.getLong(manualIdx)==1L,c.getLong(parserVersionIdx).toInt(),dateInferred))
             }
         }
     }
@@ -163,9 +179,13 @@ class LedgerDb(context: Context, name: String = "ledger.db"): SQLiteOpenHelper(c
         val rows=all()
         val undone=readableDatabase.rawQuery("SELECT DISTINCT sms_id FROM audit WHERE action=?",arrayOf("解除关联")).use {c->buildSet {while(c.moveToNext()) add(c.getLong(0))}}
         val blocked=undone+rows.filter {it.manual || !it.recognizedTransaction}.map {it.id}
-        for(link in rows.groupBy {it.source.startsWith("demo:") to it.sim}.values.flatMap {group->AutoAssociation.propose(group.map(StoredSms::entry),links(),blocked)}) {
-            writableDatabase.insertOrThrow("links",null,ContentValues().apply {put("adjustment",link.adjustmentId);put("purchase",link.purchaseId)})
-            audit(link.adjustmentId,"自动关联：同账户币种、同商户同金额、最早可冲销消费","无","消费 #${link.purchaseId}")
+        val currentLinks=links().toMutableList()
+        for(group in rows.groupBy {it.source.startsWith("demo:") to it.sim}.values) {
+            for(link in AutoAssociation.propose(group.map(StoredSms::entry),currentLinks,blocked)) {
+                writableDatabase.insertOrThrow("links",null,ContentValues().apply {put("adjustment",link.adjustmentId);put("purchase",link.purchaseId)})
+                currentLinks+=link
+                audit(link.adjustmentId,"自动关联：同账户币种、同商户同金额、最早可冲销消费","无","消费 #${link.purchaseId}")
+            }
         }
     }
     fun reparse() = transaction {
@@ -179,6 +199,7 @@ class LedgerDb(context: Context, name: String = "ledger.db"): SQLiteOpenHelper(c
         }
     }
     companion object {
+        const val DB_VERSION = 4
         fun sourceIdentity(providerId:String,sender:String,body:String,received:Long,sim:String):String {
             // Include lengths to avoid delimiter ambiguity; independent provider rows are never collapsed by body hash.
             val input=listOf(providerId,sender,body,received.toString(),sim).joinToString("") { "${it.length}:$it" }

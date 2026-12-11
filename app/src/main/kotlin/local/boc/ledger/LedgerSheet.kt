@@ -42,7 +42,14 @@ class LedgerSheet private constructor(context:Context,private val builder:Builde
             actions[which]=button;footer.addView(button,LinearLayout.LayoutParams(0,-2,1f).apply {leftMargin=dp(5);topMargin=dp(10)})
         }
         root.addView(footer);root.isFocusableInTouchMode=true;setContentView(root);root.requestFocus()
-        window!!.apply {setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);attributes=attributes.apply {dimAmount=.28f};setGravity(Gravity.BOTTOM)}
+        window!!.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            attributes = attributes.apply { dimAmount = .28f }
+            setGravity(Gravity.BOTTOM)
+        }
         setCanceledOnTouchOutside(true)
     }
     override fun dismiss() {open.remove(this);super.dismiss()}
@@ -69,5 +76,10 @@ class LedgerSheet private constructor(context:Context,private val builder:Builde
     }
 }
 class LedgerSpinner(context:Context):Spinner(context) {
-    override fun performClick():Boolean {LedgerSheet.Builder(context).setTitle("选择").setItems((0 until count).map {getItemAtPosition(it).toString()}.toTypedArray()) {_,i->setSelection(i)}.setNegativeButton("取消",null).show();return true}
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun performClick():Boolean {
+        sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED)
+        LedgerSheet.Builder(context).setTitle("选择").setItems((0 until count).map {getItemAtPosition(it).toString()}.toTypedArray()) {_,i->setSelection(i)}.setNegativeButton("取消",null).show()
+        return true
+    }
 }

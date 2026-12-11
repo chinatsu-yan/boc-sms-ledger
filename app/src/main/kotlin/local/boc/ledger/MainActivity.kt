@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Rect
@@ -59,26 +58,18 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     internal val cancelled = AtomicBoolean(false)
     internal lateinit var db: LedgerDb
-    private lateinit var status: TextView
-    private lateinit var summary: TextView
     internal lateinit var list: ListView
     internal var selectedAccount: String? = null
     internal var selectedCurrency: String? = null
     internal var selectedCategory: String? = null
     internal var creditAccount: String? = null
     internal var ledgerUsesCycle = false
-    internal lateinit var scanButton: Button
-    private lateinit var billingBox: LinearLayout
-    private lateinit var billingText: TextView
-    private lateinit var billingDayButton: Button
     internal var page = "home"
     internal var homeAll = true
     internal lateinit var dashboard: LinearLayout
-    private lateinit var ledgerControls: LinearLayout
     private lateinit var pageTitle: TextView
     private lateinit var backButton: TextView
     private lateinit var navigation: LinearLayout
-    private lateinit var eyebrow: TextView
     internal var accountKind = AccountKind.CREDIT
     internal var cycleOffset = 0
     @Volatile private var foreground = false
@@ -96,7 +87,6 @@ class MainActivity : Activity() {
     private var fxTask: Future<*>? = null
     internal var lastFxRequest: String? = null
     internal var lastEstimate: BillingEstimate? = null
-    private lateinit var rangeButton: Button
     internal var rows = emptyList<StoredSms>()
     internal var links = emptyList<Link>()
     internal var shown = emptyList<StoredSms>()
@@ -194,14 +184,14 @@ class MainActivity : Activity() {
                 contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, smsObserver)
                 observing = true
             } catch (_: SecurityException) {
-                updateStatus()
+                renderDashboard()
             }
         }
     }
 
     internal fun requestAutomaticScan(delay: Long = 0L) {
         if (!foreground || demo || !SmsImport.prepareAutomatic(this)) {
-            if (::status.isInitialized) updateStatus()
+            if (::dashboard.isInitialized && page in listOf("home", "settings")) renderDashboard()
             return
         }
         if (busy) {
@@ -315,8 +305,11 @@ class MainActivity : Activity() {
         list.post { list.setSelectionFromTop(0, 0) }
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
-    override fun onBackPressed() {
+    override fun onBackPressed() = handleBack()
+
+    internal fun handleBack() {
         val visible = Rect()
         window.decorView.getWindowVisibleDisplayFrame(visible)
         if (window.decorView.height - visible.height() > dp(160)) {
@@ -347,10 +340,8 @@ class MainActivity : Activity() {
 
     private fun buildUi() {
         val root = column().apply { setPadding(dp(24), dp(4), dp(24), dp(16)) }
-        eyebrow = muted("LOCAL LEDGER", 10f).apply { letterSpacing = 0.16f }
-        root.addView(eyebrow)
         pageTitle = text("概览", 25f, true)
-        backButton = link("‹") { onBackPressed() }.apply {
+        backButton = link("‹") { handleBack() }.apply {
             textSize = 30f
             contentDescription = "返回上一页"
             gravity = Gravity.CENTER
@@ -370,38 +361,8 @@ class MainActivity : Activity() {
             addView(moreButton, LinearLayout.LayoutParams(dp(44), -2))
         }
         gap(root, 8)
-        status = text("", 12f)
-        scanButton = button("授权自动扫描") {
-            if (!SmsImport.hasRead(this)) {
-                requestSms()
-            } else {
-                SmsImport.enableAutomatic(this)
-                observeSms()
-                requestAutomaticScan()
-            }
-        }
-
         dashboard = column().apply { setPadding(0, 0, 0, 0) }
         root.addView(dashboard)
-        ledgerControls = column().apply { setPadding(0, 0, 0, 0) }
-        root.addView(ledgerControls)
-
-        billingBox = column().apply { setPadding(0, 0, 0, 0) }
-        billingDayButton = button("设置账单日") { configureStatementDay() }
-        billingBox.addView(
-            horizontal(
-                button("上一账期") { cycleOffset--; lastFxRequest = null; refreshCreditEstimate(); renderDashboard() },
-                billingDayButton,
-                button("下一账期") { cycleOffset++; lastFxRequest = null; refreshCreditEstimate(); renderDashboard() }
-            )
-        )
-        billingText = text("", 15f).apply { setOnClickListener { showEstimateDetailsDialog() } }
-        billingBox.addView(billingText)
-        ledgerControls.addView(billingBox)
-        rangeButton = button("接收时间：全部") { filterRangeDialog() }
-        ledgerControls.addView(rangeButton)
-        summary = text("", 12f)
-        ledgerControls.addView(summary)
 
         list = ListView(this).apply {
             setSelector(ColorDrawable(Color.TRANSPARENT))
@@ -581,8 +542,6 @@ class MainActivity : Activity() {
     fun renderDashboard() {
         if (!::dashboard.isInitialized) return
         dashboard.removeAllViews()
-        ledgerControls.visibility = View.GONE
-        eyebrow.visibility = View.GONE
         backButton.visibility = if (page == "home" && backStack.isEmpty()) View.GONE else View.VISIBLE
         pageTitle.text = when (page) {
             "home" -> "概览"
@@ -663,7 +622,6 @@ class MainActivity : Activity() {
         expenseLabels = db.labels()
         merchantRules = db.rules()
         render()
-        updateStatus()
     }
 
     fun render() {
@@ -693,7 +651,6 @@ class MainActivity : Activity() {
         if (accountKind == AccountKind.CREDIT) {
             shown = shown.sortedBy { if (it.effective!!.money.currency == "CNY") 0 else 1 }
         }
-        rangeButton.text = getString(R.string.received_range, from?.toString() ?: "不限", to?.toString() ?: "不限")
         list.adapter = object : BaseAdapter() {
             override fun getCount() = if (page == "debit") shown.size else 0
             override fun getItem(position: Int) = shown[position]
@@ -714,39 +671,21 @@ class MainActivity : Activity() {
             }
         }
         list.setSelectionFromTop(savedPosition.coerceAtMost(shown.size), savedTop)
-        billingBox.visibility = View.GONE
         refreshCreditEstimate()
         renderDashboard()
     }
 
-    internal fun updateStatus(message: String? = null) {
-        if (::scanButton.isInitialized) {
-            scanButton.text = when {
-                demo -> "合成演示"
-                !SmsImport.hasRead(this) -> "授权自动扫描"
-                !SmsImport.enabled(this) -> "启用自动扫描"
-                else -> "自动扫描已启用"
-            }
-            scanButton.isEnabled = !demo && (!SmsImport.hasRead(this) || !SmsImport.enabled(this))
-        }
-        status.text = message ?: if (demo) {
-            "合成样例与手机账本分库保存"
-        } else {
-            val prefs = getSharedPreferences("import", MODE_PRIVATE)
-            val base = when {
-                !SmsImport.hasRead(this) -> "尚未授权读取短信；已存账目仍可查看"
-                !prefs.getBoolean("enabled", false) -> "自动扫描已暂停；已存交易仍可查看"
-                else -> "自动扫描已启用 · 后台短信接收${if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED) "已授权" else "未授权"}"
-            }
-            base + (prefs.getString("background_error", null)?.let { "\n$it" } ?: "")
-        }
+    internal fun scanStatusLabel(): String = when {
+        demo -> "合成演示"
+        !SmsImport.hasRead(this) -> "授权自动扫描"
+        !SmsImport.enabled(this) -> "启用自动扫描"
+        else -> "自动扫描已启用"
     }
 
     internal fun <T> work(label: String, task: () -> T, done: (T) -> String) {
         if (busy) return
         busy = true
         cancelled.set(false)
-        updateStatus("$label…")
         worker.execute {
             val result = runCatching(task)
             runOnUiThread {
@@ -754,8 +693,8 @@ class MainActivity : Activity() {
                 if (!isDestroyed && !isFinishing) {
                     result.fold(
                         onSuccess = {
+                            done(it)
                             reload()
-                            updateStatus(done(it))
                         },
                         onFailure = {
                             reload()
@@ -764,7 +703,7 @@ class MainActivity : Activity() {
                                 is InterruptedException -> "已停止；已保存记录可安全重扫"
                                 else -> "$label 未完成，请稍后重试"
                             }
-                            updateStatus(errorText)
+                            toast(errorText)
                         }
                     )
                 } else {
@@ -805,7 +744,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 10) {
-            updateStatus()
+            renderDashboard()
             if (SmsImport.hasRead(this)) {
                 SmsImport.enableAutomatic(this)
                 observeSms()
@@ -847,7 +786,6 @@ class MainActivity : Activity() {
         if (demo) {
             loadDemo()
         } else {
-            reload()
             observeSms()
             requestAutomaticScan()
         }
@@ -859,26 +797,26 @@ class MainActivity : Activity() {
             SmsImport.enabled(this) -> {
                 SmsImport.pauseAutomatic(this)
                 mainHandler.removeCallbacks(autoScan)
-                updateStatus("自动扫描已暂停，已有交易保留")
+                toast("自动扫描已暂停，已有交易保留")
+                renderDashboard()
             }
             !SmsImport.hasRead(this) -> requestSms()
             else -> {
                 SmsImport.enableAutomatic(this)
                 observeSms()
                 requestAutomaticScan()
+                renderDashboard()
             }
         }
     }
 
     internal fun refreshCreditEstimate(force: Boolean = false) {
-        if (!::billingText.isInitialized || page !in listOf("home", "credit") || !foreground) return
+        if (!::dashboard.isInitialized || page !in listOf("home", "credit") || !foreground) return
         val day = statementPrefs().getInt("statement_day", 0)
-        billingDayButton.text = if (day == 0) "设置账单日" else "账单日 $day 日"
         if (day == 0) {
             fxEpoch.incrementAndGet()
             fxTask?.cancel(true)
             lastEstimate = null
-            billingText.text = getString(R.string.bill_unconfigured)
             return
         }
         val today = LocalDate.now()
@@ -897,7 +835,6 @@ class MainActivity : Activity() {
         fxTask?.cancel(true)
         val snapshotLinks = links.toList()
         val isDemo = demo
-        billingText.text = getString(R.string.bill_loading, cycle.start.toString(), cycle.end.toString())
         fxTask = fxWorker.submit {
             val result = runCatching {
                 FxCache(this).use { cache ->
@@ -912,17 +849,8 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 if (epoch != fxEpoch.get() || !foreground || isDestroyed) return@runOnUiThread
-                result.fold(
-                    onSuccess = { value ->
-                        lastEstimate = value
-                        billingText.text = formatBillingEstimate(value)
-                        renderDashboard()
-                    },
-                    onFailure = {
-                        billingText.text = getString(R.string.bill_failed, cycle.start.toString(), cycle.end.toString())
-                        renderDashboard()
-                    }
-                )
+                result.onSuccess { value -> lastEstimate = value }
+                renderDashboard()
             }
         }
     }

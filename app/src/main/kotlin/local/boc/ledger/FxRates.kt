@@ -49,6 +49,9 @@ class FxCache(context:Context,name:String="fx-cache.db"):SQLiteOpenHelper(contex
     }
 }
 object PublicRateParser {
+    private val PROVIDER_KEY_REGEX = Regex("[A-Z0-9_-]{1,30}")
+    private val RATE_TOKEN_REGEX = Regex("\\\"rate\\\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?=\\s*[,}])")
+
     data class Observation(val provider:String,val date:LocalDate)
     fun select(raw:String,key:QuoteKey,today:LocalDate):Observation {
         val objectValue=JSONObject(raw)
@@ -58,7 +61,7 @@ object PublicRateParser {
         val observations=buildList {
             for(i in 0 until providers.length()) {
                 val row=providers.getJSONObject(i);val provider=row.getString("key");val date=LocalDate.parse(row.getString("date"))
-                if(provider.matches(Regex("[A-Z0-9_-]{1,30}")) && date<=target && date>=target.minusDays(14)) add(Observation(provider,date))
+                if(PROVIDER_KEY_REGEX.matches(provider) && date<=target && date>=target.minusDays(14)) add(Observation(provider,date))
             }
         }
         // Keep one consistent official source when it covers this pair, including holidays.
@@ -72,7 +75,7 @@ object PublicRateParser {
         require(value.getString("base")==key.base && value.getString("quote")==key.quote) {"行情币对不一致"}
         require(LocalDate.parse(value.getString("date"))==observation.date) {"来源报价日不一致"}
         // Read the original numeric token, not JSONObject's Double representation.
-        val tokens=Regex("\\\"rate\\\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?=\\s*[,}])").findAll(raw).toList()
+        val tokens=RATE_TOKEN_REGEX.findAll(raw).toList()
         require(tokens.size==1) {"报价数字格式不明确"}
         val rate=BigDecimal(tokens.single().groupValues[1])
         require(rate>BigDecimal.ZERO && rate.precision()<=64 && kotlin.math.abs(rate.scale())<=100) {"报价数值无效"}
