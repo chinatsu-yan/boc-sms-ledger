@@ -4,7 +4,7 @@
 
 **当前版本：0.1.11 · Android 8.0+ · Kotlin / 原生 Android / SQLite**
 
-[版本发布](https://github.com/chinatsu-yan/boc-sms-ledger/releases/tag/v0.1.11) · [下载安装包](https://github.com/chinatsu-yan/boc-sms-ledger/blob/v0.1.11/downloads/boc-sms-ledger-0.1.11-debug.apk) · [更新记录](docs/update-0.1.11.md)
+[版本发布](https://github.com/chinatsu-yan/boc-sms-ledger/releases/tag/v0.1.11) · [下载安装包](https://github.com/chinatsu-yan/boc-sms-ledger/blob/v0.1.11/downloads/boc-sms-ledger-0.1.11-debug.apk) · [更新记录](CHANGELOG.md)
 
 ## 功能
 
@@ -28,7 +28,7 @@
 
 | 收入分类 | 收入统计 | 收入趋势 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots-0.1.11/income-category.png" width="240" alt="选择收入分类"> | <img src="docs/screenshots-0.1.11/income-stats.png" width="240" alt="收入总额与分类环图"> | <img src="docs/screenshots-0.1.11/income-trend.png" width="240" alt="收入趋势"> |
+| <img src="docs/screenshots/income-category.png" width="240" alt="选择收入分类"> | <img src="docs/screenshots/income-stats.png" width="240" alt="收入总额与分类环图"> | <img src="docs/screenshots/income-trend.png" width="240" alt="收入趋势"> |
 
 ## 安装与使用条件
 
@@ -84,8 +84,10 @@ APK 输出：`app/build/outputs/apk/debug/app-debug.apk`。
 
 ## 项目资料
 
-- [最新更新说明](docs/update-0.1.11.md)
-- [短信模板与记账口径](docs/sms-templates.md)
+- [更新记录](CHANGELOG.md)
+- [需求与记账规则](docs/requirements.md)
+- [短信模板与解析说明](docs/sms-templates.md)
+- [开发、架构与验收指南](docs/development.md)
+- [开发路线与当前状态](docs/roadmap.md)
 - [合成短信样例](fixtures/synthetic/boc-sms.json)
-- [构建与开发记录](docs/development.md)
 - [安装包校验值](downloads/SHA256SUMS)
